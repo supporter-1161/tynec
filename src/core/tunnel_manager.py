@@ -51,6 +51,8 @@ class TunnelManager:
                 tunnel.last_error = saved.last_error
             else:
                 self._mark_stopped(tunnel)
+                tunnel.last_used = saved.last_used
+                tunnel.last_error = saved.last_error
 
             self.state.add_or_update_tunnel(tunnel)
 

@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+import time
+from functools import partial
 
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -12,12 +14,15 @@ from core.ssh_handler import SSHHandler
 from core.state import State
 from core.tunnel_manager import TunnelManager
 from core.utils import get_logger
+from version import __version__
 
 
 class TynecApp(App):
     """Главное TUI-приложение для управления SSH-туннелями."""
 
     CSS_PATH = "app.css"
+    TITLE = f"Tynec — SSH Tunnel Manager v{__version__}"
+    PERIODIC_REFRESH_MESSAGE = None
     BINDINGS = [
         Binding("space", "toggle_selected", "Start/stop", show=True),
         Binding("f3", "stop_all", "Stop all", show=True),
@@ -45,7 +50,7 @@ class TynecApp(App):
 
     async def on_mount(self) -> None:
         """Обработчик запуска приложения."""
-        self._write_log("Запуск Tynec")
+        self._write_log(f"Запуск {self.TITLE}")
         if not self.tunnel_manager.load_and_initialize():
             self._write_log(
                 "ОШИБКА: не удалось загрузить конфигурацию или состояние",
@@ -58,6 +63,7 @@ class TynecApp(App):
         self._update_table()
         self._write_log(
             f"Конфигурация загружена: {len(self.config.tunnels)} туннелей; "
+            "режимы: K = knock, D = direct; "
             f"обновление каждые {self.refresh_interval} с"
         )
         asyncio.create_task(self._background_refresh())
@@ -71,18 +77,27 @@ class TynecApp(App):
                 self.call_after_refresh(self._update_table)
                 for event in events:
                     self._write_log(event, logging.ERROR)
-                if not events:
-                    self._write_log("Статусы туннелей обновлены")
             except asyncio.CancelledError:
                 return
             except Exception as error:
                 self._write_log(f"ОШИБКА фонового обновления: {error}", logging.ERROR)
 
     def _write_log(self, message: str, level: int = logging.INFO) -> None:
-        """Записать событие в файл и в видимую панель журнала."""
-        self.logger.log(level, message)
+        """Записать timestamp-событие в файл и видимую панель журнала."""
+        rendered = self._format_activity_message(message)
+        self.logger.log(level, rendered)
         if self.is_running:
-            self.query_one("#activity-log", RichLog).write(message)
+            self.query_one("#activity-log", RichLog).write(rendered)
+
+    @staticmethod
+    def _format_activity_message(message: str, now=None) -> str:
+        """Добавить локальную временную отметку к сообщению панели."""
+        if isinstance(now, tuple):
+            hours, minutes, seconds = now
+            timestamp = f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+        else:
+            timestamp = time.strftime("%H:%M:%S", time.localtime(now)) if now is not None else time.strftime("%H:%M:%S")
+        return f"[{timestamp}] {message}"
 
     def _update_table(self) -> None:
         """Обновление таблицы туннелей."""
@@ -102,19 +117,26 @@ class TynecApp(App):
             )
 
     def _get_status_text(self, tunnel) -> str:
-        """Получение текста статуса для отображения."""
+        """Получение компактного текста статуса с режимом доступа."""
+        mode = "K" if tunnel.knock else "D"
         if tunnel.status == "running":
-            return "[On]"
+            return f"[{mode} On]"
         if tunnel.status == "stopped":
-            return "[Off]"
+            return f"[{mode} Off]"
+        if tunnel.status == "knocking":
+            return f"[{mode} Wait]"
+        if tunnel.status == "connecting":
+            return f"[{mode} Conn]"
+        if tunnel.status == "stopping":
+            return f"[{mode} Stop]"
         if tunnel.status == "orphaned":
-            return "[Orphaned]"
+            return f"[{mode} Orphaned]"
         if tunnel.status == "error":
-            return "[Error]"
-        return f"[Error: {tunnel.status}]"
+            return f"[{mode} Error]"
+        return f"[{mode} Error]"
 
     def action_toggle_selected(self) -> None:
-        """Запустить или остановить выбранный туннель (Space)."""
+        """Запустить или остановить выбранный туннель без блокировки TUI."""
         table = self.query_one("#tunnels-table", DataTable)
         row = table.cursor_row
         if row < 0 or row >= table.row_count:
@@ -127,12 +149,51 @@ class TynecApp(App):
         if tunnel is None:
             self._write_log(f"Space: туннель не найден в конфигурации: {tunnel_name}")
             return
+        if tunnel.status in {"knocking", "connecting", "stopping"}:
+            self._write_log(f"{tunnel_name}: операция уже выполняется")
+            return
 
-        if tunnel.status == "running":
-            success, message = self.tunnel_manager.stop_tunnel(tunnel_name)
+        operation = "stop" if tunnel.status == "running" else "start"
+        if operation == "stop":
+            tunnel.status = "stopping"
+            self._write_log(f"{tunnel_name}: остановка SSH-туннеля")
+        elif tunnel.knock:
+            tunnel.status = "knocking"
+            self._write_log(f"{tunnel_name}: отправка knock-последовательности")
         else:
-            success, message = self.tunnel_manager.start_tunnel(tunnel_name)
-        self._write_log(message if success else f"ОШИБКА: {message}")
+            tunnel.status = "connecting"
+            self._write_log(f"{tunnel_name}: подключение по SSH")
+        self._update_table()
+
+        self.run_worker(
+            partial(self._run_toggle, tunnel_name, operation),
+            name=f"toggle-{tunnel_name}",
+            group="tunnel-toggle",
+            exclusive=False,
+            thread=True,
+        )
+
+    def _run_toggle(self, tunnel_name: str, operation: str) -> None:
+        """Выполнить блокирующую операцию туннеля в worker-потоке."""
+        try:
+            if operation == "stop":
+                success, message = self.tunnel_manager.stop_tunnel(tunnel_name)
+            else:
+                success, message = self.tunnel_manager.start_tunnel(tunnel_name)
+        except Exception as error:
+            success, message = False, f"необработанная ошибка: {error}"
+        self.call_from_thread(self._finish_toggle, tunnel_name, operation, success, message)
+
+    def _finish_toggle(self, tunnel_name: str, operation: str, success: bool, message: str) -> None:
+        """Применить результат worker’а в UI-потоке."""
+        tunnel = self.config.get_tunnel_by_name(tunnel_name)
+        if tunnel is not None:
+            if success:
+                tunnel.status = "stopped" if operation == "stop" else "running"
+            elif tunnel.status in {"knocking", "connecting", "stopping"}:
+                tunnel.status = "error"
+                tunnel.last_error = message
+        self._write_log(message if success else f"ОШИБКА: {message}", logging.INFO if success else logging.ERROR)
         self._update_table()
         self.notify(message, title="Start/stop", severity="information" if success else "error")
 
@@ -153,8 +214,6 @@ class TynecApp(App):
         self._update_table()
         for event in events:
             self._write_log(event, logging.ERROR)
-        if not events:
-            self._write_log("Статусы туннелей обновлены вручную")
         self.notify("Statuses refreshed", title="Refresh")
 
     def action_quit_keep(self) -> None:

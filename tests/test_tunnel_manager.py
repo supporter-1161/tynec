@@ -54,7 +54,40 @@ class TunnelManagerTests(unittest.TestCase):
             self.assertEqual(restored.status, "running")
             self.assertEqual(restored.pid, os.getpid())
 
-    def test_refresh_marks_dead_tunnel_as_error_with_reason(self):
+    def test_restore_preserves_last_used_when_tunnel_is_stopped(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_path = root / "config.json"
+            state_path = root / "state.json"
+            tunnel_data = {
+                "name": "demo",
+                "server": "example.test",
+                "local_port": 18080,
+                "remote_host": "127.0.0.1",
+                "remote_port": 8080,
+                "ssh_user": "alice",
+            }
+            config_path.write_text(
+                json.dumps({"refresh_interval_seconds": 120, "tunnels": [tunnel_data]}),
+                encoding="utf-8",
+            )
+            last_used = time.time() - 86400
+            state_tunnel = Tunnel.from_dict(
+                {
+                    **tunnel_data,
+                    "status": "stopped",
+                    "last_used": last_used,
+                }
+            )
+            state = State(str(state_path))
+            state.tunnels = [state_tunnel]
+            state.save()
+            config = Config(str(config_path))
+            manager = TunnelManager(config, state, Mock(spec=SSHHandler))
+
+            self.assertTrue(manager.load_and_initialize())
+            self.assertEqual(config.tunnels[0].last_used, last_used)
+
         tunnel = Tunnel(
             name="demo",
             server="example.test",

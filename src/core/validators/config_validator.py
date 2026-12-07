@@ -1,6 +1,7 @@
 """Валидация конфигурации Tynec."""
 
 import os
+import re
 from typing import Any, Mapping
 
 from .validation_errors import ConfigValidationError, TunnelValidationError
@@ -83,3 +84,42 @@ def validate_tunnel(tunnel_data: Any) -> None:
     ssh_password = tunnel_data.get("ssh_password")
     if ssh_password is not None and not isinstance(ssh_password, str):
         raise TunnelValidationError("Поле 'ssh_password' должно быть строкой")
+
+    validate_knock(tunnel_data.get("knock"))
+
+
+def validate_knock(knock: Any) -> None:
+    """Проверяет клиентскую конфигурацию TCP port knocking."""
+    if knock is None:
+        return
+    if not isinstance(knock, Mapping):
+        raise TunnelValidationError("Поле 'knock' должно быть JSON-объектом")
+
+    host = knock.get("host")
+    if not isinstance(host, str) or not host.strip():
+        raise TunnelValidationError("Поле 'knock.host' должно быть непустой строкой")
+
+    sequence = knock.get("sequence")
+    if not isinstance(sequence, list) or not sequence:
+        raise TunnelValidationError("Поле 'knock.sequence' должно быть непустым массивом")
+
+    for index, hit in enumerate(sequence):
+        if not isinstance(hit, str) or not re.fullmatch(r"[0-9]{1,5}:tcp", hit.lower()):
+            raise TunnelValidationError(
+                f"Элемент knock.sequence[{index}] должен иметь формат PORT:tcp"
+            )
+        port = int(hit.split(":", 1)[0])
+        if not 1 <= port <= 65535:
+            raise TunnelValidationError(
+                f"Порт knock.sequence[{index}] должен быть в диапазоне 1-65535"
+            )
+
+    for field, default, minimum in (
+        ("delay_ms", 300, 0),
+        ("wait_after_ms", 1000, 0),
+    ):
+        value = knock.get(field, default)
+        if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+            raise TunnelValidationError(
+                f"Поле 'knock.{field}' должно быть целым числом не меньше {minimum}"
+            )

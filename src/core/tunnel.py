@@ -21,6 +21,7 @@ class Tunnel:
         self.ssh_key = ssh_key
         self.ssh_password = ssh_password
         self.ssh_port = ssh_port
+        self.knock: Optional[Dict[str, Any]] = None
         
         # Статусы туннеля
         self.status = "stopped"  # stopped, running, error, orphaned
@@ -41,6 +42,7 @@ class Tunnel:
             "ssh_key": self.ssh_key,
             "ssh_password": self.ssh_password,
             "ssh_port": self.ssh_port,
+            "knock": self.knock,
             "status": self.status,
             "pid": self.pid,
             "start_time": self.start_time,
@@ -62,6 +64,7 @@ class Tunnel:
             ssh_password=data.get("ssh_password"),
             ssh_port=data.get("ssh_port", 22)
         )
+        tunnel.knock = data.get("knock")
         
         # Восстановление дополнительных полей
         tunnel.status = data.get("status", "stopped")

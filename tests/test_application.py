@@ -1,6 +1,7 @@
 import asyncio
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock
@@ -77,15 +78,56 @@ class ApplicationTests(unittest.TestCase):
 
         asyncio.run(run_app())
 
-    def test_error_status_is_compact(self):
+    def test_space_does_not_block_while_tunnel_starts(self):
+        async def run_app():
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "config.json"
+                path.write_text(
+                    json.dumps({"refresh_interval_seconds": 3600, "tunnels": []}),
+                    encoding="utf-8",
+                )
+                tunnel = Tunnel("slow", "example.test", 18080, "127.0.0.1", 8080, "alice")
+                manager = Mock()
+                manager.load_and_initialize.return_value = True
+                manager.get_all_tunnels.return_value = [tunnel]
+                manager.start_tunnel.side_effect = lambda name: (time.sleep(0.5) or (True, "started"))
+                app = TynecApp(str(path))
+                app.config = Config(str(path))
+                app.config.get_tunnel_by_name = Mock(return_value=tunnel)
+                app.tunnel_manager = manager
+
+                async with app.run_test() as pilot:
+                    await pilot.pause()
+                    started_at = time.monotonic()
+                    await pilot.press("space")
+                    elapsed = time.monotonic() - started_at
+                    self.assertLess(elapsed, 0.3)
+                    self.assertEqual(tunnel.status, "connecting")
+                    await pilot.pause(0.7)
+                    manager.start_tunnel.assert_called_once_with("slow")
+
+        asyncio.run(run_app())
+
         app = TynecApp()
         tunnel = Tunnel("demo", "example.test", 18080, "127.0.0.1", 8080, "alice")
         tunnel.status = "error"
         tunnel.last_error = "very long SSH diagnostic that belongs in the log"
 
-        self.assertEqual(app._get_status_text(tunnel), "[Error]")
+        self.assertEqual(app._get_status_text(tunnel), "[D Error]")
 
-    def test_ctrl_q_stops_tunnels_and_exits(self):
+    def test_status_includes_access_mode_marker(self):
+        app = TynecApp()
+        direct = Tunnel("direct", "example.test", 18080, "127.0.0.1", 8080, "alice")
+        knocked = Tunnel("knocked", "example.test", 18081, "127.0.0.1", 8080, "alice")
+        knocked.knock = {"host": "91.186.200.98", "sequence": ["29246:tcp"]}
+
+        self.assertEqual(app._get_status_text(direct), "[D Off]")
+        self.assertEqual(app._get_status_text(knocked), "[K Off]")
+        direct.status = "error"
+        knocked.status = "running"
+        self.assertEqual(app._get_status_text(direct), "[D Error]")
+        self.assertEqual(app._get_status_text(knocked), "[K On]")
+
         app = TynecApp()
         manager = Mock()
         app.tunnel_manager = manager

@@ -16,6 +16,7 @@ from core.ssh_handler import SSHHandler
 from core.tunnel_manager import TunnelManager
 from core.utils import setup_logging, create_lock_file, remove_lock_file
 from app.application import TynecApp
+from version import __version__
 
 
 def main():
@@ -23,6 +24,7 @@ def main():
     # Парсинг аргументов командной строки
     parser = argparse.ArgumentParser(description='SSH Tunnel Manager')
     parser.add_argument('--config', help='Путь к конфигурационному файлу')
+    parser.add_argument('--version', action='version', version=f'Tynec {__version__}')
     args = parser.parse_args()
     
     # Настройка логирования

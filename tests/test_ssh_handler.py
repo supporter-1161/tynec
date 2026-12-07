@@ -87,6 +87,38 @@ class SSHHandlerTests(unittest.TestCase):
                 self.assertEqual(tunnel.status, "stopped")
                 self.assertNotIn(tunnel.name, handler.running_processes)
 
+    def test_knock_sequence_is_sent_before_ssh(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            knock_args = root / "knock-args"
+            self.write_fake_ssh(root)
+            fake_knock = root / "knock"
+            fake_knock.write_text(
+                f"#!{sys.executable}\n"
+                "import pathlib, sys\n"
+                f"pathlib.Path({str(knock_args)!r}).write_text('\\n'.join(sys.argv[1:]))\n",
+                encoding="utf-8",
+            )
+            fake_knock.chmod(0o755)
+            tunnel = self.make_tunnel()
+            tunnel.knock = {
+                "host": "91.186.200.98",
+                "sequence": ["29246:tcp", "50342:tcp"],
+                "delay_ms": 300,
+                "wait_after_ms": 0,
+            }
+            handler = SSHHandler()
+
+            with patch.dict(os.environ, {"PATH": f"{root}{os.pathsep}{os.environ['PATH']}"}):
+                started, message = handler.start_tunnel(tunnel)
+                self.assertTrue(started, message)
+                handler.stop_tunnel(tunnel)
+
+            self.assertEqual(
+                knock_args.read_text(encoding="utf-8").splitlines(),
+                ["-d", "300", "91.186.200.98", "29246:tcp", "50342:tcp"],
+            )
+
     def test_start_fails_when_ssh_process_lives_without_local_forward(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -101,6 +133,35 @@ class SSHHandlerTests(unittest.TestCase):
             self.assertEqual(tunnel.status, "error")
             self.assertIn("локальный SSH-forward", message)
             self.assertNotIn(tunnel.name, handler.running_processes)
+
+    def test_failed_ssh_after_knock_mentions_both_stages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            knock_args = root / "knock-args"
+            self.write_fake_ssh(root, opens_forward=False)
+            fake_knock = root / "knock"
+            fake_knock.write_text(
+                f"#!{sys.executable}\n"
+                "import pathlib\n"
+                f"pathlib.Path({str(knock_args)!r}).write_text('ok')\n",
+                encoding="utf-8",
+            )
+            fake_knock.chmod(0o755)
+            tunnel = self.make_tunnel(local_port=18082)
+            tunnel.knock = {
+                "host": "91.186.200.98",
+                "sequence": ["29246:tcp"],
+                "wait_after_ms": 0,
+            }
+            handler = SSHHandler()
+            handler.STARTUP_TIMEOUT_SECONDS = 0.2
+
+            with patch.dict(os.environ, {"PATH": f"{root}{os.pathsep}{os.environ['PATH']}"}):
+                started, message = handler.start_tunnel(tunnel)
+
+            self.assertFalse(started)
+            self.assertIn("knock-последовательность отправлена", message)
+            self.assertIn("локальный SSH-forward", message)
 
 
 if __name__ == "__main__":

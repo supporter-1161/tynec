@@ -16,6 +16,7 @@ class SSHHandler:
 
     STARTUP_TIMEOUT_SECONDS = 5.0
     STOP_TIMEOUT_SECONDS = 2.0
+    KNOCK_TIMEOUT_SECONDS = 10.0
 
     def __init__(self) -> None:
         self.running_processes: Dict[str, int] = {}
@@ -31,9 +32,14 @@ class SSHHandler:
 
         command = self._build_command(tunnel)
         process: Optional[subprocess.Popen] = None
+        knock_message = ""
         self._process_errors.pop(tunnel.name, None)
 
         try:
+            knock_ok, knock_message = self._run_knock(tunnel)
+            if not knock_ok:
+                return self._start_error(tunnel, knock_message)
+
             process = subprocess.Popen(
                 command,
                 stdin=subprocess.DEVNULL,
@@ -50,6 +56,8 @@ class SSHHandler:
                         f"локальный SSH-forward на 127.0.0.1:{tunnel.local_port} "
                         "не появился за отведённое время"
                     )
+                if knock_message:
+                    message = f"{knock_message}; {message}"
                 return self._start_error(tunnel, message)
 
             tunnel.pid = process.pid
@@ -60,13 +68,17 @@ class SSHHandler:
             self.running_processes[tunnel.name] = process.pid
             self._processes[tunnel.name] = process
             return True, (
+                f"{knock_message + '; ' if knock_message else ''}"
                 f"Туннель {tunnel.name} готов: "
                 f"127.0.0.1:{tunnel.local_port} слушает (PID: {process.pid})"
             )
         except OSError as error:
             if process is not None:
                 self._terminate_process(process)
-            return self._start_error(tunnel, str(error))
+            message = str(error)
+            if knock_message:
+                message = f"{knock_message}; {message}"
+            return self._start_error(tunnel, message)
 
     def stop_tunnel(self, tunnel: Tunnel) -> Tuple[bool, str]:
         """Остановить контролируемый SSH-процесс."""
@@ -120,6 +132,45 @@ class SSHHandler:
         if process is not None and process.poll() is not None:
             self._collect_process_error(tunnel_name, process)
         return self._process_errors.get(tunnel_name)
+
+    def _run_knock(self, tunnel: Tunnel) -> Tuple[bool, str]:
+        """Отправить TCP-knock перед SSH, если он включён для туннеля."""
+        if not tunnel.knock:
+            return True, ""
+
+        knock = tunnel.knock
+        command = [
+            "knock",
+            "-d",
+            str(knock.get("delay_ms", 300)),
+            str(knock["host"]),
+            *knock["sequence"],
+        ]
+        try:
+            result = subprocess.run(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=self.KNOCK_TIMEOUT_SECONDS,
+                check=False,
+            )
+        except FileNotFoundError:
+            return False, "утилита knock не найдена в PATH"
+        except subprocess.TimeoutExpired:
+            return False, "knock превысил таймаут"
+        except OSError as error:
+            return False, f"не удалось запустить knock: {error}"
+
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout or "").strip()
+            return False, f"knock завершился с кодом {result.returncode}: {detail}".rstrip(": ")
+
+        wait_after_ms = knock.get("wait_after_ms", 1000)
+        if wait_after_ms:
+            time.sleep(wait_after_ms / 1000)
+        return True, "knock-последовательность отправлена"
 
     def _build_command(self, tunnel: Tunnel) -> List[str]:
         command = ["ssh"]

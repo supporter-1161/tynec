@@ -2,26 +2,45 @@
 
 import logging
 import os
+from logging.handlers import RotatingFileHandler
 
 
-def setup_logging(log_path: str = "~/.config/tynec/app.log") -> None:
-    """Настроить запись логов."""
+TYNEC_LOGGER_NAME = "tynec"
+
+
+def setup_logging(log_path: str = "~/.config/tynec/app.log") -> str:
+    """Настроить явный rotating-файл логов и вернуть его путь."""
     expanded_log_path = os.path.abspath(os.path.expanduser(log_path))
     directory = os.path.dirname(expanded_log_path)
     if directory:
         os.makedirs(directory, exist_ok=True)
 
-    logging.basicConfig(
-        filename=expanded_log_path,
-        level=logging.INFO,
-        format="%(asctime)s - %(levelname)s - %(message)s",
+    logger = logging.getLogger(TYNEC_LOGGER_NAME)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    for handler in logger.handlers[:]:
+        handler.close()
+        logger.removeHandler(handler)
+
+    handler = RotatingFileHandler(
+        expanded_log_path,
+        maxBytes=5 * 1024 * 1024,
+        backupCount=3,
         encoding="utf-8",
     )
+    handler.setFormatter(
+        logging.Formatter(
+            "%(asctime)s %(levelname)s %(name)s: %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
+    )
+    logger.addHandler(handler)
+    return expanded_log_path
 
 
 def get_logger(name: str) -> logging.Logger:
-    """Получить именованный логгер."""
-    return logging.getLogger(name)
+    """Получить именованный логгер Tynec."""
+    return logging.getLogger(f"{TYNEC_LOGGER_NAME}.{name}")
 
 
 def _is_process_alive(pid: int) -> bool:
