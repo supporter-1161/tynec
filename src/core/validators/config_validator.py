@@ -1,89 +1,85 @@
-"""
-Валидация конфигурации.
-"""
+"""Валидация конфигурации Tynec."""
+
 import os
-from typing import List
-from .validation_errors import ConfigValidationError
-from ..tunnel import Tunnel
+from typing import Any, Mapping
+
+from .validation_errors import ConfigValidationError, TunnelValidationError
 
 
-def validate_config(config_data: dict) -> None:
-    """
-    Валидация всей конфигурации.
-    
-    Args:
-        config_data: Данные конфигурации из JSON
-        
-    Raises:
-        ConfigValidationError: При ошибках валидации
-    """
-    # Проверяем обязательные поля
+_REQUIRED_TUNNEL_FIELDS = (
+    "name",
+    "server",
+    "local_port",
+    "remote_host",
+    "remote_port",
+    "ssh_user",
+)
+
+
+def validate_config(config_data: Any) -> None:
+    """Проверяет структуру и значения конфигурации."""
+    if not isinstance(config_data, Mapping):
+        raise ConfigValidationError("Конфигурация должна быть JSON-объектом")
+
     if "refresh_interval_seconds" not in config_data:
         raise ConfigValidationError("Поле 'refresh_interval_seconds' обязательно")
-    
-    if not isinstance(config_data["refresh_interval_seconds"], int):
-        raise ConfigValidationError("Поле 'refresh_interval_seconds' должно быть целым числом")
-    
+
+    refresh_interval = config_data["refresh_interval_seconds"]
+    if (
+        isinstance(refresh_interval, bool)
+        or not isinstance(refresh_interval, int)
+        or refresh_interval <= 0
+    ):
+        raise ConfigValidationError(
+            "Поле 'refresh_interval_seconds' должно быть положительным целым числом"
+        )
+
     if "tunnels" not in config_data:
         raise ConfigValidationError("Поле 'tunnels' обязательно")
-    
     if not isinstance(config_data["tunnels"], list):
         raise ConfigValidationError("Поле 'tunnels' должно быть массивом")
-    
-    # Валидация уникальности имен туннелей
-    tunnel_names = [tunnel.get("name") for tunnel in config_data["tunnels"] if tunnel.get("name")]
-    if len(tunnel_names) != len(set(tunnel_names)):
-        raise ConfigValidationError("Имена туннелей должны быть уникальными")
-    
-    # Валидация каждого туннеля
-    for i, tunnel_data in enumerate(config_data["tunnels"]):
+
+    tunnel_names = set()
+    for tunnel_data in config_data["tunnels"]:
         validate_tunnel(tunnel_data)
+        name = tunnel_data["name"]
+        if name in tunnel_names:
+            raise ConfigValidationError("Имена туннелей должны быть уникальными")
+        tunnel_names.add(name)
 
 
-def validate_tunnel(tunnel_data: dict) -> None:
-    """
-    Валидация одного туннеля.
-    
-    Args:
-        tunnel_data: Данные туннеля из JSON
-        
-    Raises:
-        TunnelValidationError: При ошибках валидации
-    """
-    # Проверяем обязательные поля
-    required_fields = ["name", "server", "local_port", "remote_host", "remote_port", "ssh_user"]
-    for field in required_fields:
+def validate_tunnel(tunnel_data: Any) -> None:
+    """Проверяет описание одного туннеля."""
+    if not isinstance(tunnel_data, Mapping):
+        raise TunnelValidationError("Описание туннеля должно быть JSON-объектом")
+
+    for field in _REQUIRED_TUNNEL_FIELDS:
         if field not in tunnel_data:
             raise TunnelValidationError(f"Поле '{field}' обязательно для туннеля")
-    
-    # Проверяем имя
-    if not isinstance(tunnel_data["name"], str) or not tunnel_data["name"].strip():
-        raise TunnelValidationError("Поле 'name' должно быть непустой строкой")
-    
-    # Проверяем порты
-    ports = ["local_port", "remote_port", "ssh_port"]
-    for port_field in ports:
-        if port_field in tunnel_data:
-            port_value = tunnel_data[port_field]
-            if not isinstance(port_value, int):
-                raise TunnelValidationError(f"Поле '{port_field}' должно быть целым числом")
-            if port_value < 1 or port_value > 65535:
-                raise TunnelValidationError(f"Поле '{port_field}' должно быть в диапазоне 1-65535")
-    
-    # Проверяем существование файлов SSH ключей (если указаны)
-    if "ssh_key" in tunnel_data and tunnel_data["ssh_key"]:
-        ssh_key_path = tunnel_data["ssh_key"]
-        if not isinstance(ssh_key_path, str):
+
+    for field in ("name", "server", "remote_host", "ssh_user"):
+        value = tunnel_data[field]
+        if not isinstance(value, str) or not value.strip():
+            raise TunnelValidationError(f"Поле '{field}' должно быть непустой строкой")
+
+    for field in ("local_port", "remote_port", "ssh_port"):
+        if field not in tunnel_data:
+            continue
+        value = tunnel_data[field]
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise TunnelValidationError(f"Поле '{field}' должно быть целым числом")
+        if not 1 <= value <= 65535:
+            raise TunnelValidationError(
+                f"Поле '{field}' должно быть в диапазоне 1-65535"
+            )
+
+    ssh_key = tunnel_data.get("ssh_key")
+    if ssh_key:
+        if not isinstance(ssh_key, str):
             raise TunnelValidationError("Поле 'ssh_key' должно быть строкой")
-        if not os.path.exists(os.path.expanduser(ssh_key_path)):
-            raise TunnelValidationError(f"SSH ключ не найден: {ssh_key_path}")
-    
-    # Проверяем формат данных
-    if not isinstance(tunnel_data["server"], str) or not tunnel_data["server"].strip():
-        raise TunnelValidationError("Поле 'server' должно быть непустой строкой")
-    
-    if not isinstance(tunnel_data["remote_host"], str) or not tunnel_data["remote_host"].strip():
-        raise TunnelValidationError("Поле 'remote_host' должно быть непустой строкой")
-    
-    if not isinstance(tunnel_data["ssh_user"], str) or not tunnel_data["ssh_user"].strip():
-        raise TunnelValidationError("Поле 'ssh_user' должно быть непустой строкой")
+        if not os.path.isfile(os.path.expanduser(ssh_key)):
+            raise TunnelValidationError(f"SSH ключ не найден: {ssh_key}")
+
+    ssh_password = tunnel_data.get("ssh_password")
+    if ssh_password is not None and not isinstance(ssh_password, str):
+        raise TunnelValidationError("Поле 'ssh_password' должно быть строкой")

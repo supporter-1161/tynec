@@ -1,0 +1,49 @@
+/* Midnight Commander style for Tynec */
+Screen {
+    background: $primary-darken-3;
+    color: $text;
+}
+
+DataTable {
+    height: 1fr;
+    width: 100%;
+    background: $primary-darken-2;
+    color: $text;
+    border: solid $primary-lighten-2;
+    scrollbar-color: $primary-lighten-2;
+    scrollbar-color-hover: $primary-lighten-3;
+}
+
+DataTable > .datatable--header {
+    background: $primary-darken-3;
+    color: $warning;
+    text-style: bold;
+}
+
+DataTable > .datatable--cursor {
+    background: $warning;
+    color: $primary-darken-3;
+    text-style: bold;
+}
+
+Header {
+    background: $primary-darken-3;
+    color: $warning;
+    text-style: bold;
+}
+
+Footer {
+    dock: bottom;
+    background: $primary-darken-3;
+    color: $text;
+}
+
+RichLog {
+    height: 8;
+    min-height: 4;
+    width: 100%;
+    border: solid $primary-lighten-2;
+    background: $primary-darken-3;
+    color: $text;
+    scrollbar-color: $primary-lighten-2;
+}

@@ -1,94 +1,83 @@
-"""
-Работа с файлом состояния.
-"""
+"""Работа с файлом состояния туннелей."""
+
 import json
 import os
-from typing import List, Dict, Any, Optional
+from typing import List, Optional
+
 from .tunnel import Tunnel
 
 
 class State:
-    """Класс для работы с состоянием туннелей."""
-    
+    """Хранит runtime-состояние туннелей между запусками."""
+
     def __init__(self, state_path: str = "~/.config/tynec/state.json"):
-        self.state_path = os.path.expanduser(state_path)
+        path = state_path or "~/.config/tynec/state.json"
+        self.state_path = os.path.abspath(os.path.expanduser(path))
         self.tunnels: List[Tunnel] = []
-        
+
     def load(self) -> bool:
-        """Загрузка состояния из файла."""
+        """Загрузить состояние, не меняя его при ошибке."""
         try:
             if not os.path.exists(self.state_path):
-                # Если файл не существует, создаем его пустым
-                self._create_empty_state()
-                return True
-                
-            with open(self.state_path, 'r', encoding='utf-8') as f:
-                data = json.load(f)
-                
-            self.tunnels = []
-            tunnels_data = data.get("tunnels", [])
-            for tunnel_data in tunnels_data:
-                tunnel = Tunnel.from_dict(tunnel_data)
-                self.tunnels.append(tunnel)
-                
-            return True
-            
-        except (json.JSONDecodeError, IOError) as e:
-            print(f"Ошибка загрузки состояния: {e}")
+                return self._create_empty_state()
+
+            with open(self.state_path, "r", encoding="utf-8") as file:
+                data = json.load(file)
+            if not isinstance(data, dict):
+                raise ValueError("корень state должен быть JSON-объектом")
+
+            loaded_tunnels = [Tunnel.from_dict(item) for item in data.get("tunnels", [])]
+        except (json.JSONDecodeError, OSError, TypeError, KeyError, ValueError) as error:
+            print(f"Ошибка загрузки состояния: {error}")
             return False
-    
+
+        self.tunnels = loaded_tunnels
+        return True
+
     def save(self) -> bool:
-        """Сохранение состояния в файл."""
+        """Сохранить состояние в файл."""
+        data = {"tunnels": [tunnel.to_dict() for tunnel in self.tunnels]}
         try:
-            # Подготовка данных для сохранения
-            data = {
-                "tunnels": [tunnel.to_dict() for tunnel in self.tunnels]
-            }
-            
-            # Создание директории, если она не существует
-            os.makedirs(os.path.dirname(self.state_path), exist_ok=True)
-            
-            with open(self.state_path, 'w', encoding='utf-8') as f:
-                json.dump(data, f, indent=2, ensure_ascii=False)
-                
+            directory = os.path.dirname(self.state_path)
+            if directory:
+                os.makedirs(directory, exist_ok=True)
+
+            with open(self.state_path, "w", encoding="utf-8") as file:
+                json.dump(data, file, indent=2, ensure_ascii=False)
+                file.write("\n")
             return True
-            
-        except IOError as e:
-            print(f"Ошибка сохранения состояния: {e}")
+        except OSError as error:
+            print(f"Ошибка сохранения состояния: {error}")
             return False
-    
-    def _create_empty_state(self) -> None:
-        """Создание пустого файла состояния."""
+
+    def _create_empty_state(self) -> bool:
+        """Создать пустой state-файл."""
         self.tunnels = []
-        self.save()
-    
+        return self.save()
+
     def get_tunnel_by_name(self, name: str) -> Optional[Tunnel]:
-        """Получение туннеля по имени."""
+        """Получить туннель по имени."""
         for tunnel in self.tunnels:
             if tunnel.name == name:
                 return tunnel
         return None
-    
+
     def add_or_update_tunnel(self, tunnel: Tunnel) -> None:
-        """Добавление нового туннеля или обновление существующего."""
-        # Проверяем, существует ли уже такой туннель
-        for i, existing_tunnel in enumerate(self.tunnels):
+        """Добавить туннель или заменить состояние существующего."""
+        for index, existing_tunnel in enumerate(self.tunnels):
             if existing_tunnel.name == tunnel.name:
-                # Обновляем существующий
-                self.tunnels[i] = tunnel
+                self.tunnels[index] = tunnel
                 return
-                
-        # Добавляем новый
         self.tunnels.append(tunnel)
-    
+
     def remove_tunnel(self, name: str) -> bool:
-        """Удаление туннеля по имени."""
-        for i, tunnel in enumerate(self.tunnels):
+        """Удалить туннель по имени."""
+        for index, tunnel in enumerate(self.tunnels):
             if tunnel.name == name:
-                del self.tunnels[i]
+                del self.tunnels[index]
                 return True
         return False
-    
+
     def clear(self) -> None:
-        """Очистка состояния."""
+        """Очистить состояние."""
         self.tunnels = []
