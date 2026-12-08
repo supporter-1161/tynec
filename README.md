@@ -2,7 +2,7 @@
 
 Tynec (произносится "тунец") - консольное TUI-приложение для управления SSH-туннелями под ОС Linux.
 
-Текущая версия: **0.2.0**.
+Текущая версия: **0.3.0**.
 
 ## Особенности
 
@@ -19,18 +19,57 @@ Tynec (произносится "тунец") - консольное TUI-при�
 
 ## Установка
 
-1. Создайте виртуальное окружение:
+### Рекомендуемый способ: установщик
+
+Tynec устанавливается как обычная команда Linux. После установки venv вручную активировать не нужно.
+
+Сначала установите системные зависимости.
+
+Arch Linux:
+
+```bash
+sudo pacman -S python openssh knock
+```
+
+Debian / Ubuntu:
+
+```bash
+sudo apt install python3 python3-venv openssh-client knockd
+```
+
+Затем установите Tynec из GitHub:
+
+```bash
+git clone https://github.com/supporter-1161/tynec.git
+cd tynec
+./install.sh
+```
+
+Установщик создаёт внутреннее окружение в `~/.local/share/tynec/` и команду `~/.local/bin/tynec`. После этого запуск:
+
+```bash
+tynec
+```
+
+Если `tynec` не найден, добавьте пользовательский каталог команд в `PATH`:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+Чтобы удалить Tynec, не удаляя конфигурацию и состояние:
+
+```bash
+./uninstall.sh
+```
+
+Установка из исходников вручную для разработки:
+
 ```bash
 python3 -m venv venv
 source venv/bin/activate
-```
-
-2. Установите зависимости:
-```bash
 pip install -r requirements.txt
 ```
-
-## Использование
 
 Запуск приложения:
 ```bash
