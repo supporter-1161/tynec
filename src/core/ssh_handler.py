@@ -80,6 +80,18 @@ class SSHHandler:
                 message = f"{knock_message}; {message}"
             return self._start_error(tunnel, message)
 
+    def reset_tunnel(self, tunnel_name: str) -> None:
+        """Остановить и забыть старый runtime туннеля перед повторной попыткой."""
+        process = self._processes.get(tunnel_name)
+        pid = self.running_processes.get(tunnel_name)
+        try:
+            if process is not None:
+                self._terminate_process(process)
+            elif pid is not None:
+                self._terminate_pid(pid)
+        finally:
+            self._forget_process(tunnel_name)
+
     def stop_tunnel(self, tunnel: Tunnel) -> Tuple[bool, str]:
         """Остановить контролируемый SSH-процесс."""
         pid = self.running_processes.get(tunnel.name)

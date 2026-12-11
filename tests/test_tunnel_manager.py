@@ -88,6 +88,31 @@ class TunnelManagerTests(unittest.TestCase):
             self.assertTrue(manager.load_and_initialize())
             self.assertEqual(config.tunnels[0].last_used, last_used)
 
+    def test_start_from_error_resets_stale_runtime_before_retry(self):
+        tunnel = Tunnel(
+            name="demo",
+            server="example.test",
+            local_port=18080,
+            remote_host="127.0.0.1",
+            remote_port=8080,
+            ssh_user="alice",
+        )
+        tunnel.status = "error"
+        tunnel.last_error = "VPN was disconnected"
+        config = Mock(spec=Config)
+        config.get_tunnel_by_name.return_value = tunnel
+        state = Mock(spec=State)
+        ssh_handler = Mock(spec=SSHHandler)
+        ssh_handler.start_tunnel.return_value = (True, "restarted")
+        manager = TunnelManager(config, state, ssh_handler)
+
+        result = manager.start_tunnel("demo")
+
+        self.assertEqual(result, (True, "restarted"))
+        ssh_handler.reset_tunnel.assert_called_once_with("demo")
+        ssh_handler.start_tunnel.assert_called_once_with(tunnel)
+
+    def test_refresh_cleans_dead_runtime_before_marking_error(self):
         tunnel = Tunnel(
             name="demo",
             server="example.test",
@@ -107,6 +132,7 @@ class TunnelManagerTests(unittest.TestCase):
 
         events = manager.refresh_all_tunnels()
 
+        ssh_handler.reset_tunnel.assert_called_once_with("demo")
         self.assertEqual(tunnel.status, "error")
         self.assertEqual(tunnel.last_error, "Connection timed out")
         self.assertEqual(events, ["ОШИБКА: туннель demo отключился: Connection timed out"])

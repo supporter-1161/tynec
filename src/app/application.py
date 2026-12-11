@@ -154,6 +154,9 @@ class TynecApp(App):
             return
 
         operation = "stop" if tunnel.status == "running" else "start"
+        was_error = tunnel.status == "error"
+        if was_error:
+            self._write_log(f"{tunnel_name}: повторная попытка после ошибки")
         if operation == "stop":
             tunnel.status = "stopping"
             self._write_log(f"{tunnel_name}: остановка SSH-туннеля")

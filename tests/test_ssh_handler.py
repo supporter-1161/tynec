@@ -3,7 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from core.ssh_handler import SSHHandler
 from core.tunnel import Tunnel
@@ -118,6 +118,22 @@ class SSHHandlerTests(unittest.TestCase):
                 knock_args.read_text(encoding="utf-8").splitlines(),
                 ["-d", "300", "91.186.200.98", "29246:tcp", "50342:tcp"],
             )
+
+    def test_reset_tunnel_clears_dead_process_bookkeeping(self):
+        handler = SSHHandler()
+        process = Mock()
+        process.poll.return_value = 255
+        process.communicate.return_value = ("", "network down")
+        handler.running_processes["demo"] = 12345
+        handler._processes["demo"] = process
+        handler._process_errors["demo"] = "network down"
+
+        handler.reset_tunnel("demo")
+
+        self.assertNotIn("demo", handler.running_processes)
+        self.assertNotIn("demo", handler._processes)
+        self.assertNotIn("demo", handler._process_errors)
+        process.communicate.assert_called_once_with()
 
     def test_start_fails_when_ssh_process_lives_without_local_forward(self):
         with tempfile.TemporaryDirectory() as directory:

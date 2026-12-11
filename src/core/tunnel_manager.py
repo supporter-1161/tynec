@@ -79,7 +79,13 @@ class TunnelManager:
         if tunnel.status == "running" and self.ssh_handler.is_tunnel_running(tunnel):
             return False, f"Туннель {tunnel_name} уже запущен"
         if tunnel.status == "running":
+            self.ssh_handler.reset_tunnel(tunnel_name)
             self._mark_stopped(tunnel)
+        else:
+            self.ssh_handler.reset_tunnel(tunnel_name)
+            tunnel.pid = None
+            tunnel.start_time = None
+            tunnel.last_error = None
 
         success, message = self.ssh_handler.start_tunnel(tunnel)
         self.state.add_or_update_tunnel(tunnel)
@@ -107,6 +113,7 @@ class TunnelManager:
             if tunnel.status == "running" and not self.ssh_handler.is_tunnel_running(tunnel):
                 reason = self.ssh_handler.get_process_error(tunnel.name)
                 reason = reason or "SSH-процесс завершился без сообщения об ошибке"
+                self.ssh_handler.reset_tunnel(tunnel.name)
                 self._mark_error(tunnel, reason)
                 events.append(f"ОШИБКА: туннель {tunnel.name} отключился: {reason}")
             self.state.add_or_update_tunnel(tunnel)
@@ -123,6 +130,7 @@ class TunnelManager:
         if tunnel and tunnel.status == "running":
             if not self.ssh_handler.is_tunnel_running(tunnel):
                 reason = self.ssh_handler.get_process_error(tunnel.name)
+                self.ssh_handler.reset_tunnel(tunnel.name)
                 self._mark_error(tunnel, reason or "SSH-процесс завершился без сообщения об ошибке")
                 self.state.add_or_update_tunnel(tunnel)
                 self.state.save()
