@@ -23,19 +23,25 @@ Tynec (произносится "тунец") - консольное TUI-при�
 
 Tynec устанавливается как обычная команда Linux. После установки venv вручную активировать не нужно.
 
-Сначала установите системные зависимости.
+Сначала установите системные зависимости. `python` и `ssh` нужны всегда. `knock` нужен только для туннелей, в конфигурации которых есть блок `knock`.
 
 Arch Linux:
 
 ```bash
-sudo pacman -S python openssh knock
+sudo pacman -S python openssh
+# Только если используете port knocking:
+sudo pacman -S knock
 ```
 
 Debian / Ubuntu:
 
 ```bash
-sudo apt install python3 python3-venv openssh-client knockd
+sudo apt install python3 python3-venv openssh-client
+# Только если используете port knocking:
+sudo apt install knockd
 ```
+
+На Debian/Ubuntu пакет `knockd` предоставляет клиентскую команду `knock`. Сам серверный демон `knockd` на клиентской машине запускать не нужно.
 
 Затем установите Tynec из GitHub:
 
@@ -62,6 +68,19 @@ export PATH="$HOME/.local/bin:$PATH"
 ```bash
 ./uninstall.sh
 ```
+
+### Обновление
+
+Если Tynec уже установлен через этот репозиторий:
+
+```bash
+cd tynec
+git pull --ff-only
+./install.sh
+tynec --version
+```
+
+`install.sh` обновит внутреннее окружение и команду. Конфигурация, состояние и логи в `~/.config/tynec` при обновлении не меняются.
 
 Установка из исходников вручную для разработки:
 
